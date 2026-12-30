@@ -43,7 +43,7 @@ const requestSchema = z.object({
     .refine((value) => value.length >= 10, "Contanos brevemente qué necesitás revisar.")
     .refine(isSafeUserNote, "El comentario contiene caracteres no permitidos."),
   accepted: z.literal(true, {
-    errorMap: () => ({ message: "Debés confirmar que querés iniciar la solicitud." })
+    error: () => ({ message: "Debés confirmar que querés iniciar la solicitud." })
   })
 });
 
