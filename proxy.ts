@@ -63,6 +63,18 @@ function applySecurityHeaders(response: NextResponse, noIndex = false, noStore =
   return response;
 }
 
+// Set to false to reopen the storefront, keeping the existing environment override.
+const storefrontPaused = process.env.NODE_ENV === "production";
+const maintenanceHtml = `<!doctype html><html lang="es-AR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tienda en mantenimiento | FZAC Materiales</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151514;color:#faf9f6;font:16px/1.55 system-ui,sans-serif}
+main{min-height:100vh;min-height:100svh;display:grid;grid-template-rows:auto 1fr auto;padding:clamp(24px,6vw,88px);background:linear-gradient(90deg,#10100ff5 0%,#10100fe6 41%,#10100f63),url('/fzac-storefront-hero.webp') center/cover}
+header{font-weight:900;font-size:24px;letter-spacing:-1px}header span{font-size:13px;letter-spacing:2px;margin-left:10px;color:#ff963d}
+section{align-self:center;padding:56px 0;max-width:740px}small{font-weight:700;letter-spacing:2px;color:#ff9d4d;font-size:12px}small:before{content:"";display:inline-block;width:32px;height:3px;background:currentColor;vertical-align:middle;margin-right:12px}
+h1{font-size:clamp(38px,6.4vw,86px);line-height:1.04;letter-spacing:-.05em;margin:20px 0 24px;text-wrap:balance}p{max-width:490px;color:#e5e3df;font-size:clamp(17px,1.6vw,21px)}footer{border-top:1px solid #ffffff42;padding-top:18px;color:#ddd;font-size:14px}
+@media(max-width:650px){main{background-image:linear-gradient(#121211d9,#121211ec),url('/fzac-storefront-hero.webp')}}
+</style></head><body><main><header>FZAC<span>MATERIALES</span></header><section><small>EN MANTENIMIENTO</small><h1>Estamos mejorando la tienda.</h1><p>Por ahora pausamos los pedidos y los pagos online. Volvé a visitarnos más adelante.</p></section><footer>Si ya hiciste un pago, conservá el comprobante y evitá repetirlo.</footer></main></body></html>`;
+
 export async function proxy(request: NextRequest) {
   const rawRequestPath = request.url.split("?", 1)[0] ?? request.url;
   const malformedBackslashPath =
@@ -86,7 +98,7 @@ export async function proxy(request: NextRequest) {
   const normalizedAdminPath = rawAdminPath.replace(/^\/+|\/+$/g, "");
   const adminConsolePath = normalizedAdminPath ? `/${normalizedAdminPath}` : "/fzac-admin-crs-2026";
   const isLegacyAdminPath = request.nextUrl.pathname === "/admin" || request.nextUrl.pathname.startsWith("/admin/");
-  const maintenanceMode = process.env.MAINTENANCE_MODE?.trim().toLowerCase() === "true";
+  const maintenanceMode = storefrontPaused || process.env.MAINTENANCE_MODE?.trim().toLowerCase() === "true";
   const isConsolePath = request.nextUrl.pathname === adminConsolePath || request.nextUrl.pathname.startsWith(`${adminConsolePath}/`);
   const isPrivatePagePath = [
     "/cuenta",
@@ -110,33 +122,21 @@ export async function proxy(request: NextRequest) {
     ["/api/admin", "/api/account", "/api/orders", "/api/checkout", "/api/auth"].some(
       (path) => request.nextUrl.pathname === path || request.nextUrl.pathname.startsWith(`${path}/`)
     );
-  const isMaintenancePage = request.nextUrl.pathname === "/mantenimiento";
-  const isOperationalAccessPath = [
-    "/login",
-    "/recuperar",
-    "/restablecer",
-    "/auth/callback",
-    "/seguridad/admin-mfa",
-    "/pago",
-    "/checkout/success",
-    "/checkout/pending",
-    "/checkout/failure"
-  ].some((path) => request.nextUrl.pathname === path || request.nextUrl.pathname.startsWith(`${path}/`));
-  const shouldShowMaintenance =
-    maintenanceMode &&
-    !isMaintenancePage &&
-    !isConsolePath &&
-    !isLegacyAdminPath &&
-    !isOperationalAccessPath &&
-    !request.nextUrl.pathname.startsWith("/api/");
-
-  if (shouldShowMaintenance && ["GET", "HEAD"].includes(request.method.toUpperCase())) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/mantenimiento";
-    url.search = "";
-    const maintenanceResponse = NextResponse.redirect(url, 307);
-    maintenanceResponse.headers.set("Retry-After", "300");
-    return applySecurityHeaders(maintenanceResponse, true, true);
+  const path = request.nextUrl.pathname;
+  const internal = ["/login", "/recuperar", "/restablecer", "/auth/callback", "/seguridad/admin-mfa",
+    "/api/admin", "/api/auth", "/api/cron", "/api/security"].some(
+    (prefix) => path === prefix || path.startsWith(prefix + "/")
+  );
+  const paymentNotification = ["/api/webhooks/mercadopago", "/api/payments/mercadopago/webhook"].includes(path);
+  if (maintenanceMode && !isConsolePath && !isLegacyAdminPath && !internal && !paymentNotification) {
+    const headers = { "Retry-After": "3600" };
+    const response = path.startsWith("/api/") || !["GET", "HEAD"].includes(request.method)
+      ? NextResponse.json({ error: "Tienda en mantenimiento. Los pedidos y pagos están pausados.", code: "STORE_MAINTENANCE" }, { status: 503, headers })
+      : new NextResponse(request.method === "HEAD" ? null : maintenanceHtml, {
+          status: 503,
+          headers: { ...headers, "Content-Type": "text/html; charset=utf-8" }
+        });
+    return applySecurityHeaders(response, true, true);
   }
 
   const isApiMutation =
