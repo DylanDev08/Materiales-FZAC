@@ -127,6 +127,6 @@ export const bulkVoidFinancialMovementsSchema = z.object({
   before: z.string().datetime({ offset: true, message: "Elegí una fecha límite válida." }),
   reason: safeText("Motivo", 8, 240),
   confirmation: z.literal("ANULAR", {
-    errorMap: () => ({ message: "Escribí ANULAR para confirmar la operación." })
+    error: () => ({ message: "Escribí ANULAR para confirmar la operación." })
   })
 });
